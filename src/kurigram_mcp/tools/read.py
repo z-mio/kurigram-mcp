@@ -109,7 +109,9 @@ def register(mcp: MCPServer[ServerState]) -> None:
         path: str | None = None,
         account: str | None = None,
     ) -> dict:
-        """下载消息媒体到本地(默认 downloads/<chat_id>/<message_id>);远程客户端请用 get_media_url。"""
+        """下载消息媒体到 downloads,默认 <chat_id>/<message_id>。
+        path 仅接受相对文件路径,不覆盖已有文件。远程客户端请用 get_media_url。
+        """
         state = ctx.request_context.lifespan_context
         client = state.resolve(account)
         access = access_for(state, account)

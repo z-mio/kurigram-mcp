@@ -550,19 +550,15 @@ async def test_sdk_auth_middleware_passes_jwt_to_custom_route(tmp_path) -> None:
     SDK 只对 /mcp 路由套 RequireAuthMiddleware;AuthenticationMiddleware 对
     未知 token 只是标记未认证(不拦截),因此我们的处理器仍有机会自行校验。
     """
-    from mcp.server.auth.settings import AuthSettings
     from mcp.server.mcpserver import MCPServer
     from mcp.server.transport_security import TransportSecuritySettings
 
-    from kurigram_mcp.server import StaticTokenVerifier
+    from kurigram_mcp.server import StaticTokenVerifier, _auth_settings
 
     gw = make_gateway(tmp_path)
     mcp = MCPServer(
         name="t",
-        auth=AuthSettings(
-            issuer_url="http://127.0.0.1",  # type: ignore[arg-type]
-            resource_server_url="http://127.0.0.1",  # type: ignore[arg-type]
-        ),
+        auth=_auth_settings(),
         token_verifier=StaticTokenVerifier(AUTH_TOKEN),
     )
     gw.register_routes(mcp)

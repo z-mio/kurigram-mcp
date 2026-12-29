@@ -10,6 +10,7 @@ import random
 import re
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -1094,31 +1095,47 @@ class TelegramClient:
         return out
 
     async def download_media(self, chat_id: int, message_id: int, path: str | None = None) -> dict:
-        """下载消息媒体到本地路径,返回绝对路径与大小。
-
-        path 缺省 → downloads/<chat_id>/<message_id>;
-        相对路径 → 以 downloads_dir 为基准解析(2.2.25 起 pyrogram 会把相对路径
-        解析到 workdir 即 sessions/ 目录,这里显式接管避免文件落错位置)。
-        """
+        """先在独立目录下载,再以独占方式发布文件,避免覆盖已有文件或同名临时文件。"""
+        downloads = self.settings.downloads_dir
+        root = downloads.parent.resolve() / downloads.name
+        relative = Path(str(chat_id), str(message_id)) if path is None else Path(path)
+        if (
+            relative.anchor
+            or not relative.name
+            or ".." in relative.parts
+            or any(":" in part or "\\" in part or part.endswith((" ", ".")) for part in relative.parts)
+        ):
+            raise McpError("BAD_PATH", "请提供 downloads 下的相对文件路径")
+        target = root / relative
+        _check_download_target(root, target)
         msg = await self.raw.get_messages(chat_id, message_id)
         if msg is None or not getattr(msg, "media", None):
             raise McpError("NO_MEDIA", f"消息 {message_id} 没有媒体(或已被删除)")
-        if path is None:
-            path = str(self.settings.downloads_dir / str(chat_id) / str(message_id))
-        else:
-            p = Path(path)
-            if not p.is_absolute():
-                path = str(self.settings.downloads_dir / p)
-        out = await self.raw.download_media(msg, file_name=path)
-        if out is None:
-            raise McpError("NO_MEDIA", f"消息 {message_id} 媒体下载失败")
-        if isinstance(out, list):
-            # 付费媒体等多文件消息会返回路径列表:只落地主文件,避免把列表当路径
-            if not out:
+
+        root.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=root) as staging:
+            payload = Path(staging) / "media"
+            out = await self.raw.download_media(msg, file_name=str(payload))
+            if not out or not payload.is_file():
                 raise McpError("NO_MEDIA", f"消息 {message_id} 媒体下载失败")
-            out = out[0]
-        p = Path(out)
-        return {"path": str(p.resolve()), "size_bytes": p.stat().st_size}
+            # 下载期间目录可能发生变化。硬链接在目标已存在时原子失败。
+            _check_download_target(root, target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                target.hardlink_to(payload)
+            except FileExistsError as exc:
+                raise McpError("BAD_PATH", "下载目标已存在,请换用其他文件名") from exc
+            return {"path": str(target), "size_bytes": payload.stat().st_size}
+
+
+def _check_download_target(root: Path, target: Path) -> None:
+    for entry in (target, *target.parents):
+        if entry.is_symlink() or entry.is_junction():
+            raise McpError("BAD_PATH", "下载路径不能包含符号链接")
+        if entry == root:
+            break
+    if target.exists():
+        raise McpError("BAD_PATH", "下载目标已存在,请换用其他文件名")
 
 
 def _parse_mode(parse_mode: str | None) -> ParseMode | None:
