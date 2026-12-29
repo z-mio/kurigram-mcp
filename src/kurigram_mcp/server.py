@@ -46,6 +46,7 @@ def _auth_settings() -> AuthSettings:
     """本地静态 Bearer 鉴权:issuer/resource 填占位 URL,token_verifier 才是真正校验。"""
     return AuthSettings(
         issuer_url=_PLACEHOLDER_URL,  # type: ignore[arg-type]  # pydantic 运行时校验为 AnyHttpUrl
+        validate_token_resource=False,  # 静态令牌由 StaticTokenVerifier 校验,没有 OAuth audience
         resource_server_url=_PLACEHOLDER_URL,  # type: ignore[arg-type]
     )
 
